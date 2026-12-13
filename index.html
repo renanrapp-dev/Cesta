@@ -456,9 +456,17 @@ function updateSugs(){
 function addItem(pid,name,o){
   name=name.trim().replace(/\s+/g,' ');if(!name)return;
   const key=norm(name),qty=(o&&o.qty)||1,ex=itemsOf(pid).find(i=>i.key===key&&!i.done);
-  if(ex){putQ('items',ex.id,{...st.items[ex.id],qty:Math.round((ex.qty+qty)*100)/100});toast('Já estava na lista, somei');return}
+  if(ex){putQ('items',ex.id,{...st.items[ex.id],qty:Math.round((ex.qty+qty)*100)/100});toast('Já estava na lista, somei');return null}
   const pi=prodIndex()[key];
-  putQ('items',uid(),{pid,name:pi?pi.name:name,key,qty,unit:(o&&o.unit)||(pi?pi.unit||'un':guessUnit(name)),cat:pi?pi.cat||guessCat(name):guessCat(name),price:pi?pi.last.price:null,src:pi?'last':null,done:false,at:Date.now()});
+  const nid=uid();
+  putQ('items',nid,{pid,name:pi?pi.name:name,key,qty,unit:(o&&o.unit)||(pi?pi.unit||'un':guessUnit(name)),cat:pi?pi.cat||guessCat(name):guessCat(name),price:pi?pi.last.price:null,src:pi?'last':null,done:false,at:Date.now()});
+  return nid;
+}
+/* durante a compra (já tem item no carrinho), o item novo abre direto o preço para entrar no carrinho */
+function afterAdd(id,focus){
+  render();
+  if(id&&itemsOf(st.pid).some(i=>i.done)){priceSheet({item:id});return}
+  if(focus)$('#addq').focus();
 }
 
 /* ---------- folhas (sheets) ---------- */
@@ -664,8 +672,8 @@ document.addEventListener('click',e=>{
     case 'sug':{
       const p=prodIndex()[t.dataset.k];if(!p)break;
       const n=$('#addq'),had=n.value.trim()!=='',pr=parseAdd(n.value);
-      addItem(st.pid,p.name,{qty:had?pr.qty:1});n.value='';render();if(had)$('#addq').focus();break}
-    case 'addfree':{const n=$('#addq'),pr=parseAdd(n.value);addItem(st.pid,pr.name,{qty:pr.qty,unit:pr.unit});n.value='';render();$('#addq').focus();break}
+      const id=addItem(st.pid,p.name,{qty:had?pr.qty:1});n.value='';afterAdd(id,had);break}
+    case 'addfree':{const n=$('#addq'),pr=parseAdd(n.value);const id=addItem(st.pid,pr.name,{qty:pr.qty,unit:pr.unit});n.value='';afterAdd(id,true);break}
     case 'prod':sheetProduct(t.dataset.k);break;
     case 'newprice':priceSheet({});break;
     case 'reset':sheetReset();break;
@@ -674,7 +682,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('submit',e=>{
   if(e.target.id==='addf'){
     e.preventDefault();const n=$('#addq'),pr=parseAdd(n.value);
-    if(pr.name){addItem(st.pid,pr.name,{qty:pr.qty,unit:pr.unit});n.value='';render();$('#addq').focus()}
+    if(pr.name){const id=addItem(st.pid,pr.name,{qty:pr.qty,unit:pr.unit});n.value='';afterAdd(id,true)}
   }
 });
 document.addEventListener('input',e=>{
