@@ -387,6 +387,8 @@ function parseAdd(s){
   else if((m=s.match(/^(.+?)\s*[x×]\s*(\d+(?:[.,]\d+)?)$/i))){n=m[1];q=parseFloat(m[2].replace(',','.'))}
   return {name:n.trim(),qty:q>0?q:1,unit:u};
 }
+let toastT;
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),2400)}
 function ensureList(){
   if(!st.ready||openLists().length)return;
   if(!(st.confirmed.purchases||st.slow))return;
@@ -739,7 +741,7 @@ function spark(v){
 }
 /* ---------- menu, lista, finalizar ---------- */
 function sheetMenu(){
-  const items=[['prods','Preços','Histórico de cada produto'],['resumo','Resumo do mês','Gastos por categoria'],['nfe','Nota fiscal','Ler QR Code e itens da nota'],['done','Compras concluídas','Listas já finalizadas'],['editl','Editar esta lista','Nome, data e orçamento']];
+  const items=[['prods','Preços','Histórico de cada produto'],['resumo','Resumo do mês','Gastos por categoria'],['nfe','Nota fiscal','Ler QR Code e itens da nota'],['done','Compras concluídas','Listas já finalizadas'],['editl','Editar esta lista','Nome, data e orçamento'],['reset','Limpar e reiniciar','Apagar itens, preços ou tudo']];
   if(window.CESTA_ALT)items.push(['cfg','Leitura por foto',PH?'Ativa neste aparelho':'Toque para ativar']);
   sheet('<h2>Menu</h2><div class="menu">'+items.map(x=>'<button class="mi" data-act="'+x[0]+'"><span>'+x[1]+'<small>'+x[2]+'</small></span>'+ICON.chev+'</button>').join('')+'</div>');
 }
@@ -783,6 +785,26 @@ function sheetList(p,pid){
     const id=uid();putQ('purchases',id,{name:p.name+' (cópia)',type:p.type,date:null,budget:p.budget||null,status:'open',at:Date.now()});
     itemsOf(pid).forEach(i=>{const l=lastOf(i.key);putQ('items',uid(),{pid:id,name:i.name,key:i.key,qty:i.qty,unit:i.unit,cat:i.cat,price:l?l.price:i.price,src:l||i.price!=null?'last':null,done:false,at:Date.now()})});
     st.pid=id;closeSheet();render();toast('Lista duplicada')};
+}
+function wipe(col,only){
+  Object.entries(st[col]).forEach(([id,v])=>{if(!only||only(v)){delete st[col][id];persist(col,id,null)}});
+  invalidate();
+}
+function sheetReset(){
+  const p=st.purchases[st.pid];
+  const acts=[
+    ['Limpar itens desta lista',p?'Remove todos os itens de “'+p.name+'”. A lista continua.':'',()=>{wipe('items',v=>v.pid===st.pid)},'Itens removidos'],
+    ['Apagar histórico de preços','Remove todos os preços guardados. As listas ficam.',()=>{wipe('prices')},'Histórico apagado'],
+    ['Reiniciar tudo','Apaga todas as listas, itens e preços e começa do zero.',()=>{wipe('items');wipe('prices');wipe('purchases');st.pid=null},'Tudo apagado']
+  ];
+  const sh=sheet('<h2>Limpar e reiniciar</h2><p class="note" style="margin-top:-6px">Não dá para desfazer. Cada opção pede um segundo toque para confirmar.</p>'
+    +acts.map((a,i)=>'<button class="btn dng" data-i="'+i+'" style="margin-bottom:10px;text-align:left"><b>'+a[0]+'</b><br><small style="font-weight:400">'+esc(a[1])+'</small></button>').join(''));
+  const armed={};
+  sh.querySelectorAll('[data-i]').forEach(b=>{b.onclick=()=>{
+    const i=+b.dataset.i;
+    if(!armed[i]){armed[i]=1;b.innerHTML='<b>Toque de novo para confirmar</b>';return}
+    acts[i][2]();closeSheet();st.page='lista';render();window.scrollTo(0,0);toast(acts[i][3]);
+  }});
 }
 function sheetFinish(){
   const pid=st.pid,p=st.purchases[pid],its=itemsOf(pid),got=its.filter(i=>i.done),left=its.filter(i=>!i.done);
@@ -836,6 +858,7 @@ document.addEventListener('click',e=>{
     case 'newprice':priceSheet({});break;
     case 'nfe':sheetNfe();break;
     case 'cfg':sheetCfg();break;
+    case 'reset':sheetReset();break;
   }
 });
 document.addEventListener('submit',e=>{
