@@ -153,6 +153,55 @@ h3{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;
 <div id="app"></div>
 <div id="dock"></div>
 <div id="toast" class="toast" role="status"></div>
+<script>/* Leitura por foto na versão do GitHub: usa a chave de API do próprio usuário, guardada só neste aparelho. */
+(function(){
+  var KEY='cesta-key';
+  function get(){try{return localStorage.getItem(KEY)||''}catch(e){return ''}}
+  function set(k){try{k?localStorage.setItem(KEY,k):localStorage.removeItem(KEY)}catch(e){}}
+  function list(x){return !x?[]:(x instanceof Blob?[x]:Array.prototype.slice.call(x))}
+  async function toB64(file){
+    var bmp=await createImageBitmap(file);
+    var sc=Math.min(1,1568/Math.max(bmp.width,bmp.height)),w=Math.round(bmp.width*sc),h=Math.round(bmp.height*sc);
+    var c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(bmp,0,0,w,h);
+    var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.85)});
+    return await new Promise(function(res,rej){var f=new FileReader();f.onload=function(){res(String(f.result).split(',')[1])};f.onerror=rej;f.readAsDataURL(blob)});
+  }
+  function parse(t){
+    try{return JSON.parse(t)}catch(e){}
+    var m=t.match(/```(?:json)?\s*([\s\S]*?)```/);if(m){try{return JSON.parse(m[1])}catch(e){}}
+    var a=t.search(/[\[{]/),b=Math.max(t.lastIndexOf(']'),t.lastIndexOf('}'));
+    if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch(e){}}
+    throw {code:'invalid_json',message:'Resposta sem JSON',text:t};
+  }
+  async function ask(prompt,o){
+    var key=get();if(!key)throw {code:'not_granted',message:'Sem chave'};
+    o=o||{};
+    var imgs=await Promise.all(list(o.images).map(toB64));
+    var content=imgs.map(function(d){return {type:'image',source:{type:'base64',media_type:'image/jpeg',data:d}}});
+    content.push({type:'text',text:prompt});
+    var res;
+    try{
+      res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+        headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+        body:JSON.stringify({model:o.modelTier==='quick'?'claude-haiku-5-5':'claude-sonnet-5-5',max_tokens:3000,messages:[{role:'user',content:content}]})});
+    }catch(e){throw {code:'upstream_error',message:'Sem conexão'}}
+    if(!res.ok){
+      var body='';try{body=await res.text()}catch(e){}
+      if(res.status===401||res.status===403||/credit/i.test(body))throw {code:'not_granted',message:'Chave inválida ou sem crédito'};
+      if(res.status===429)throw {code:'rate_limited',message:'Limite de uso'};
+      throw {code:'upstream_error',message:'Erro '+res.status};
+    }
+    var data=await res.json();
+    var text=(data.content||[]).filter(function(b){return b.type==='text'}).map(function(b){return b.text}).join('\n');
+    return parse(text);
+  }
+  window.CESTA_ALT={
+    has:function(){return !!get()},
+    setKey:set,
+    provider:async function(){return get()?{own:true,accept:'image/*',max:4,fn:{json:ask}}:null}
+  };
+})();
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
 
 <script>
@@ -376,7 +425,8 @@ function viewSummary(){
     +'<div class="sum"><div class="lb">Gasto no mês</div><div class="big num">'+money(total)+'</div><div class="sub">'+n+(n===1?' compra concluída':' compras concluídas')+'</div></div>'
     +(cats.length?'<h3 class="grp">Por categoria</h3><div class="card">'+cats.map(([c,v])=>'<div class="cat"><span>'+esc(c)+'</span><div class="bar"><i style="width:'+Math.round(v/cats[0][1]*100)+'%"></i></div><b class="num">'+money(v)+'</b></div>').join('')+'</div>':'<div class="empty"><b>Sem gastos neste mês</b>Marque itens no modo mercado e finalize a compra para ver a divisão aqui.</div>')
     +(ups.length?'<h3 class="grp">Subiram de preço</h3><div class="card">'+lst(ups,'up')+'</div>':'')
-    +(dns.length?'<h3 class="grp">Ficaram mais baratos</h3><div class="card">'+lst(dns,'dn')+'</div>':'');
+    +(dns.length?'<h3 class="grp">Ficaram mais baratos</h3><div class="card">'+lst(dns,'dn')+'</div>':'')
+    +(window.CESTA_ALT?'<h3 class="grp">Ajustes</h3><button class="pr" data-act="cfg"><div><div class="nm">Leitura por foto</div><small>'+(PH?'Ativa neste aparelho':'Desativada · toque para ativar')+'</small></div></button>':'');
 }
 
 /* ---------- sugestões ao digitar ---------- */
@@ -507,7 +557,7 @@ function priceSheet(o){
         status(got?'Confira os dados lidos antes de salvar.':'Não consegui ler com segurança. Digite o preço.',!!got);
       }catch(err){
         const c=err&&err.code;
-        status(c==='not_granted'?'Permissão para ler fotos não concedida.':c==='rate_limited'?'Muitas leituras seguidas. Tente de novo em instantes.':'Não consegui ler a foto. Digite o preço.');
+        status(c==='not_granted'?(PH&&PH.own?'Chave de API inválida ou sem crédito. Confira em Resumo › Ajustes.':'Permissão para ler fotos não concedida.'):c==='rate_limited'?'Muitas leituras seguidas. Tente de novo em instantes.':'Não consegui ler a foto. Digite o preço.');
       }finally{cam.disabled=false;e.target.value=''}
     };
   }
@@ -528,6 +578,22 @@ function priceSheet(o){
   sh.querySelector('#prf').onsubmit=e=>{e.preventDefault();save(false)};
   const sk=sh.querySelector('#prskip');if(sk)sk.onclick=()=>save(true);
   setTimeout(()=>{const f=sh.querySelector('#prp');if(f&&fixed)f.focus()},260);
+}
+function sheetCfg(){
+  const A=window.CESTA_ALT;if(!A)return;
+  const sh=sheet('<h2>Leitura por foto</h2><p class="note" style="margin-top:-6px">Para ler etiquetas e notas por foto, o app usa a API do Claude com a sua chave. A chave fica só neste aparelho e cada leitura gasta centavos do crédito da sua conta na Anthropic.</p>'
+    +'<form id="cf" autocomplete="off"><label>Chave de API<input class="in" id="ck" type="password" autocomplete="off" placeholder="'+(A.has()?'Chave salva neste aparelho':'sk-ant-…')+'"></label>'
+    +'<button class="btn pri" type="submit">Salvar chave</button>'
+    +(A.has()?'<div style="height:10px"></div><button type="button" class="btn dng" id="crm">Remover chave</button>':'')
+    +'</form><p class="note" style="margin-top:14px">Crie a chave em console.anthropic.com, na área de API keys. A conta precisa ter crédito.</p>');
+  sh.querySelector('#cf').onsubmit=async e=>{
+    e.preventDefault();
+    const k=sh.querySelector('#ck').value.trim();
+    if(!k){toast('Cole a chave para salvar.');return}
+    A.setKey(k);PH=await A.provider();closeSheet();render();toast('Leitura por foto ativada');
+  };
+  const rm=sh.querySelector('#crm');
+  if(rm)rm.onclick=()=>{A.setKey('');PH=null;closeSheet();render();toast('Chave removida')};
 }
 /* ---------- nota fiscal (NFC-e): QR Code + itens por foto ---------- */
 const UFS={11:'RO',12:'AC',13:'AM',14:'RR',15:'PA',16:'AP',17:'TO',21:'MA',22:'PI',23:'CE',24:'RN',25:'PB',26:'PE',27:'AL',28:'SE',29:'BA',31:'MG',32:'ES',33:'RJ',35:'SP',41:'PR',42:'SC',43:'RS',50:'MS',51:'MT',52:'GO',53:'DF'};
@@ -616,7 +682,7 @@ function sheetNfe(){
         say('#nst',rows.length?rows.length+(rows.length===1?' item lido. ':' itens lidos. ')+'Nomes de cupom vêm abreviados: ajuste para o nome que você usa na lista, assim o histórico se encontra.':'Não encontrei itens nessa imagem. Tente um print mais nítido da lista de itens.',!!rows.length);
       }catch(err){
         const c=err&&err.code;
-        say('#nst',c==='not_granted'?'Permissão para ler fotos não concedida.':c==='rate_limited'?'Muitas leituras seguidas. Tente de novo em instantes.':'Não consegui ler a nota. Tente outra foto.');
+        say('#nst',c==='not_granted'?(PH&&PH.own?'Chave de API inválida ou sem crédito. Confira em Resumo › Ajustes.':'Permissão para ler fotos não concedida.'):c==='rate_limited'?'Muitas leituras seguidas. Tente de novo em instantes.':'Não consegui ler a nota. Tente outra foto.');
       }finally{fb.disabled=false;e.target.value=''}
     };
   }
@@ -679,6 +745,7 @@ document.addEventListener('click',e=>{
     case 'prod':sheetProduct(t.dataset.k);break;
     case 'newprice':priceSheet({});break;
     case 'nfe':sheetNfe();break;
+    case 'cfg':sheetCfg();break;
   }
 });
 document.addEventListener('submit',e=>{
@@ -706,6 +773,7 @@ document.addEventListener('input',e=>{
       if(s){const lim=await s.limits().catch(()=>null);if(lim&&lim.images)PH={fn:s,accept:(lim.images.mediaTypes||['image/*']).join(','),max:lim.images.maxCount||1}}
     }
   }catch(e){}
+  if(!PH&&window.CESTA_ALT){try{PH=await window.CESTA_ALT.provider()}catch(e){}}
 })();
 })();
 </script>
