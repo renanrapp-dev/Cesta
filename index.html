@@ -211,55 +211,6 @@ h1{font-size:36px;font-weight:800;line-height:1}
 <div id="app"></div>
 <div id="dock"></div>
 <div id="toast" class="toast" role="status"></div>
-<script>/* Leitura por foto na versão do GitHub: usa a chave de API do próprio usuário, guardada só neste aparelho. */
-(function(){
-  var KEY='cesta-key';
-  function get(){try{return localStorage.getItem(KEY)||''}catch(e){return ''}}
-  function set(k){try{k?localStorage.setItem(KEY,k):localStorage.removeItem(KEY)}catch(e){}}
-  function list(x){return !x?[]:(x instanceof Blob?[x]:Array.prototype.slice.call(x))}
-  async function toB64(file){
-    var bmp=await createImageBitmap(file);
-    var sc=Math.min(1,1568/Math.max(bmp.width,bmp.height)),w=Math.round(bmp.width*sc),h=Math.round(bmp.height*sc);
-    var c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(bmp,0,0,w,h);
-    var blob=await new Promise(function(r){c.toBlob(r,'image/jpeg',.85)});
-    return await new Promise(function(res,rej){var f=new FileReader();f.onload=function(){res(String(f.result).split(',')[1])};f.onerror=rej;f.readAsDataURL(blob)});
-  }
-  function parse(t){
-    try{return JSON.parse(t)}catch(e){}
-    var m=t.match(/```(?:json)?\s*([\s\S]*?)```/);if(m){try{return JSON.parse(m[1])}catch(e){}}
-    var a=t.search(/[\[{]/),b=Math.max(t.lastIndexOf(']'),t.lastIndexOf('}'));
-    if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch(e){}}
-    throw {code:'invalid_json',message:'Resposta sem JSON',text:t};
-  }
-  async function ask(prompt,o){
-    var key=get();if(!key)throw {code:'not_granted',message:'Sem chave'};
-    o=o||{};
-    var imgs=await Promise.all(list(o.images).map(toB64));
-    var content=imgs.map(function(d){return {type:'image',source:{type:'base64',media_type:'image/jpeg',data:d}}});
-    content.push({type:'text',text:prompt});
-    var res;
-    try{
-      res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-        headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-        body:JSON.stringify({model:o.modelTier==='quick'?'claude-haiku-5-5':'claude-sonnet-5-5',max_tokens:3000,messages:[{role:'user',content:content}]})});
-    }catch(e){throw {code:'upstream_error',message:'Sem conexão'}}
-    if(!res.ok){
-      var body='';try{body=await res.text()}catch(e){}
-      if(res.status===401||res.status===403||/credit/i.test(body))throw {code:'not_granted',message:'Chave inválida ou sem crédito'};
-      if(res.status===429)throw {code:'rate_limited',message:'Limite de uso'};
-      throw {code:'upstream_error',message:'Erro '+res.status};
-    }
-    var data=await res.json();
-    var text=(data.content||[]).filter(function(b){return b.type==='text'}).map(function(b){return b.text}).join('\n');
-    return parse(text);
-  }
-  window.CESTA_ALT={
-    has:function(){return !!get()},
-    setKey:set,
-    provider:async function(){return get()?{own:true,accept:'image/*',max:4,fn:{json:ask}}:null}
-  };
-})();
-</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
 
 <script>
@@ -565,29 +516,9 @@ function priceSheet(o){
     +'<div class="grid2"><label>Preço (R$)<input class="in" id="prp" inputmode="decimal" placeholder="0,00" value="'+(it&&it.price!=null?String(it.price).replace('.',','):'')+'"></label><label>Por<select class="in" id="pru">'+opts(UNITS,unit0)+'</select></label></div>'
     +'<label>Onde<input class="in" id="prw" maxlength="40" placeholder="Nome do mercado" list="prw2" value="'+esc(place0)+'"></label><datalist id="prw2">'+places.map(p=>'<option value="'+esc(p)+'">').join('')+'</datalist>'
     +'<p class="note" id="prs" hidden></p>'
-    +(PH?'<input type="file" id="prf2" accept="'+esc(PH.accept)+'" capture="environment" hidden><button type="button" class="btn ghost" id="prc" style="display:flex;gap:8px;justify-content:center;align-items:center;margin-bottom:10px"><span style="width:20px;height:20px;display:inline-flex">'+ICON.cam.replace('<svg','<svg style="width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round"')+'</span>Ler etiqueta pela foto</button>':'')
     +'<button class="btn pri" type="submit">'+(it?'Confirmar e marcar':'Salvar preço')+'</button>'
     +(it?'<div style="height:10px"></div><button type="button" class="btn" id="prskip">Marcar sem registrar preço</button>':'')+'</form>');
   const status=(m,ok)=>{const n=sh.querySelector('#prs');n.hidden=!m;n.textContent=m||'';n.className='note'+(ok?' ok':'')};
-  const cam=sh.querySelector('#prc');
-  if(cam){
-    cam.onclick=()=>sh.querySelector('#prf2').click();
-    sh.querySelector('#prf2').onchange=async e=>{
-      const f=e.target.files[0];if(!f)return;
-      status('Lendo a etiqueta…');cam.disabled=true;
-      try{
-        const r=await PH.fn.json('Esta é a foto de uma etiqueta de preço ou embalagem de um produto de supermercado no Brasil. Leia o que estiver visível. Responda somente com um objeto JSON no formato {"produto": string ou null, "preco": número ou null, "unidade": "un" | "kg" | "g" | "L" | "ml" | "pct" | "cx" | "dz" | null}. "preco" é o valor em reais com ponto decimal (ex.: 8.49). "unidade" é a unidade a que o preço se refere. Use null para o que não der para ler com segurança. Não invente.',{images:f,modelTier:'quick'});
-        let got=0;
-        if(r&&typeof r.preco==='number'&&r.preco>0){sh.querySelector('#prp').value=String(r.preco).replace('.',',');got++}
-        if(r&&r.unidade&&UNITS.includes(r.unidade)){sh.querySelector('#pru').value=r.unidade}
-        const pn=sh.querySelector('#prn');if(pn&&!pn.value&&r&&r.produto){pn.value=String(r.produto).slice(0,80);got++}
-        status(got?'Confira os dados lidos antes de salvar.':'Não consegui ler com segurança. Digite o preço.',!!got);
-      }catch(err){
-        const c=err&&err.code;
-        status(c==='not_granted'?(PH&&PH.own?'Chave de API inválida ou sem crédito. Confira em Resumo › Ajustes.':'Permissão para ler fotos não concedida.'):c==='rate_limited'?'Muitas leituras seguidas. Tente de novo em instantes.':'Não consegui ler a foto. Digite o preço.');
-      }finally{cam.disabled=false;e.target.value=''}
-    };
-  }
   const save=(markOnly)=>{
     const price=parseMoney(sh.querySelector('#prp').value),unit=sh.querySelector('#pru').value,place=sh.querySelector('#prw').value.trim();
     const name=fixed?name0:(sh.querySelector('#prn').value.trim());
@@ -605,22 +536,6 @@ function priceSheet(o){
   sh.querySelector('#prf').onsubmit=e=>{e.preventDefault();save(false)};
   const sk=sh.querySelector('#prskip');if(sk)sk.onclick=()=>save(true);
   setTimeout(()=>{const f=sh.querySelector('#prp');if(f&&fixed)f.focus()},260);
-}
-function sheetCfg(){
-  const A=window.CESTA_ALT;if(!A)return;
-  const sh=sheet('<h2>Leitura por foto</h2><p class="note" style="margin-top:-6px">Para ler etiquetas e notas por foto, o app usa a API do Claude com a sua chave. A chave fica só neste aparelho e cada leitura gasta centavos do crédito da sua conta na Anthropic.</p>'
-    +'<form id="cf" autocomplete="off"><label>Chave de API<input class="in" id="ck" type="password" autocomplete="off" placeholder="'+(A.has()?'Chave salva neste aparelho':'sk-ant-…')+'"></label>'
-    +'<button class="btn pri" type="submit">Salvar chave</button>'
-    +(A.has()?'<div style="height:10px"></div><button type="button" class="btn dng" id="crm">Remover chave</button>':'')
-    +'</form><p class="note" style="margin-top:14px">Crie a chave em console.anthropic.com, na área de API keys. A conta precisa ter crédito.</p>');
-  sh.querySelector('#cf').onsubmit=async e=>{
-    e.preventDefault();
-    const k=sh.querySelector('#ck').value.trim();
-    if(!k){toast('Cole a chave para salvar.');return}
-    A.setKey(k);PH=await A.provider();closeSheet();render();toast('Leitura por foto ativada');
-  };
-  const rm=sh.querySelector('#crm');
-  if(rm)rm.onclick=()=>{A.setKey('');PH=null;closeSheet();render();toast('Chave removida')};
 }
 /* ---------- nota fiscal (NFC-e): QR Code + itens por foto ---------- */
 const UFS={11:'RO',12:'AC',13:'AM',14:'RR',15:'PA',16:'AP',17:'TO',21:'MA',22:'PI',23:'CE',24:'RN',25:'PB',26:'PE',27:'AL',28:'SE',29:'BA',31:'MG',32:'ES',33:'RJ',35:'SP',41:'PR',42:'SC',43:'RS',50:'MS',51:'MT',52:'GO',53:'DF'};
@@ -651,18 +566,42 @@ async function decodeQR(file){
   }
   return null;
 }
+/* texto da nota (copiado da página da SEFAZ) -> itens, sem IA */
+function parseNota(t){
+  t=String(t||'').replace(/\r/g,'').replace(/ /g,' ');
+  const n=s=>{const v=parseFloat(String(s).replace(/\./g,'').replace(',','.'));return isFinite(v)?v:null};
+  const U={UN:'un',UND:'un',PC:'un',PÇ:'un',KG:'kg',G:'g',L:'L',LT:'L',ML:'ml',PCT:'pct',PT:'pct',CX:'cx',DZ:'dz'};
+  const un=s=>U[String(s).toUpperCase()]||'un';
+  const nice=s=>s.trim().replace(/\s+/g,' ').toLowerCase().replace(/(^|\s)(\p{L})/gu,(m,a,b)=>a+b.toUpperCase());
+  const out=[],seen=new Set();
+  const add=(name,q,u,p)=>{
+    name=nice(String(name).replace(/^\d{3,}\s+/,''));const qty=n(q),price=n(p);
+    if(!name||name.length<2||!(price>0))return;
+    const k=name+'|'+price+'|'+q;if(seen.has(k))return;seen.add(k);
+    out.push({name,qty:qty>0?qty:1,unit:un(u),price:Math.round(price*100)/100});
+  };
+  let m;
+  const r1=/([^\n]+?)\s*\(\s*C[óo]digo:?\s*[\w-]+\s*\)\s*Qtde\.?:?\s*([\d.,]+)\s*UN:?\s*([A-Za-zÀ-ú]+)\s*Vl\.?\s*Unit\.?:?\s*([\d.,]+)/gi;
+  while((m=r1.exec(t)))add(m[1],m[2],m[3],m[4]);
+  if(!out.length){
+    const r2=/^(.+?)\s+([\d.,]+)\s+(UN|UND|KG|G|L|LT|ML|PCT|PT|CX|DZ|PC)\s+([\d.,]+)\s+([\d.,]+)\s*$/gim;
+    while((m=r2.exec(t)))add(m[1],m[2],m[3],m[4]);
+  }
+  return out;
+}
 function sheetNfe(){
   const places=[...new Set(Object.values(st.prices).sort((a,b)=>(b.at||0)-(a.at||0)).map(r=>r.place).filter(Boolean))];
   const qi='<svg style="width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v6h-4M14 18v2"/></svg>';
-  const sh=sheet('<h2>Nota fiscal</h2><p class="note" style="margin-top:-6px">Leia o QR Code do cupom e depois os itens da nota. Os preços entram no histórico.</p>'
+  const sh=sheet('<h2>Nota fiscal</h2><p class="note" style="margin-top:-6px">Leia o QR Code do cupom, abra a nota pelo link, copie o texto e cole aqui. Os preços entram no histórico, sem custo.</p>'
     +'<h3 style="margin:4px 0 8px">1 · QR Code</h3><input type="file" id="nqf" accept="image/*" capture="environment" hidden>'
     +'<button type="button" class="btn ghost" id="nqb" style="display:flex;gap:8px;justify-content:center;align-items:center">'+qi+'Fotografar QR Code</button>'
     +'<div style="height:10px"></div><label>Ou cole o link ou a chave de acesso<input class="in" id="nqt" placeholder="44 dígitos ou link do cupom"></label>'
     +'<p class="note" id="nqs" hidden></p><div id="nqi"></div>'
-    +'<h3 style="margin:18px 0 8px">2 · Itens</h3>'
+    +'<h3 style="margin:18px 0 8px">2 · Itens da nota</h3>'
     +'<label>Mercado<input class="in" id="nw" maxlength="40" list="nwl" value="'+esc(places[0]||'')+'" placeholder="Nome do mercado"></label><datalist id="nwl">'+places.map(p=>'<option value="'+esc(p)+'">').join('')+'</datalist>'
-    +(PH?'<input type="file" id="nff" accept="'+esc(PH.accept)+'" multiple hidden><button type="button" class="btn ghost" id="nfb">Ler itens por foto ou print</button>':'<p class="note">A leitura dos itens por foto não está disponível aqui.</p>')
-    +'<p class="note" id="nst" hidden></p><div id="nl"></div><div style="height:6px"></div><button type="button" class="btn pri" id="nimp" hidden>Importar preços</button>');
+    +'<label>Texto da nota<textarea class="in" id="nta" rows="4" placeholder="Abra a nota, selecione todo o texto, copie e cole aqui"></textarea></label>'
+    +'<button type="button" class="btn ghost" id="nfb">Ler itens</button>'
+    +'<p class="note" id="nst" hidden style="margin-top:10px"></p><div id="nl"></div><div style="height:6px"></div><button type="button" class="btn pri" id="nimp" hidden>Importar preços</button>');
   const say=(sel,m,ok)=>{const n=sh.querySelector(sel);n.hidden=!m;n.textContent=m||'';n.className='note'+(ok?' ok':'')};
   const showKey=txt=>{
     const k=parseNfe(txt),box=sh.querySelector('#nqi');
@@ -690,29 +629,10 @@ function sheetNfe(){
   };
   sh.addEventListener('input',e=>{const n=e.target.dataset&&e.target.dataset.n;if(n!==undefined&&rows[n])rows[n].name=e.target.value});
   sh.addEventListener('change',e=>{const i=e.target.dataset&&e.target.dataset.i;if(i!==undefined&&rows[i])rows[i].on=e.target.checked});
-  const fb=sh.querySelector('#nfb');
-  if(fb){
-    fb.onclick=()=>sh.querySelector('#nff').click();
-    sh.querySelector('#nff').onchange=async e=>{
-      const files=[...e.target.files].slice(0,PH.max);if(!files.length)return;
-      say('#nst','Lendo a nota… pode levar alguns segundos.');fb.disabled=true;
-      try{
-        const r=await PH.fn.json('Esta é a foto ou o print de uma nota fiscal eletrônica (NFC-e ou cupom fiscal) de supermercado no Brasil. Liste os itens comprados. Responda somente com um array JSON de objetos no formato {"produto": string, "qtd": número, "unidade": "un" | "kg" | "g" | "L" | "ml" | "pct" | "cx" | "dz", "preco_unit": número, "total": número}. Valores em reais com ponto decimal. Se não tiver certeza de um campo, use null. Não invente itens nem valores.',{images:files});
-        const arr=Array.isArray(r)?r:[];
-        rows=arr.map(x=>{
-          const qty=typeof x.qtd==='number'&&x.qtd>0?x.qtd:1;
-          let price=typeof x.preco_unit==='number'?x.preco_unit:(typeof x.total==='number'?x.total/qty:null);
-          price=price==null?null:Math.round(price*100)/100;
-          return {name:String(x.produto||'').trim(),qty,unit:UNITS.includes(x.unidade)?x.unidade:'un',price,on:true};
-        }).filter(x=>x.name&&x.price>0);
-        draw();
-        say('#nst',rows.length?rows.length+(rows.length===1?' item lido. ':' itens lidos. ')+'Nomes de cupom vêm abreviados: ajuste para o nome que você usa na lista, assim o histórico se encontra.':'Não encontrei itens nessa imagem. Tente um print mais nítido da lista de itens.',!!rows.length);
-      }catch(err){
-        const c=err&&err.code;
-        say('#nst',c==='not_granted'?(PH&&PH.own?'Chave de API inválida ou sem crédito. Confira em Resumo › Ajustes.':'Permissão para ler fotos não concedida.'):c==='rate_limited'?'Muitas leituras seguidas. Tente de novo em instantes.':'Não consegui ler a nota. Tente outra foto.');
-      }finally{fb.disabled=false;e.target.value=''}
-    };
-  }
+  sh.querySelector('#nfb').onclick=()=>{
+    rows=parseNota(sh.querySelector('#nta').value).map(x=>({...x,on:true}));draw();
+    say('#nst',rows.length?rows.length+(rows.length===1?' item lido. ':' itens lidos. ')+'Nomes de cupom vêm abreviados: ajuste para o nome que você usa na lista, assim o histórico se encontra.':'Não encontrei itens nesse texto. Confira se copiou a página inteira da nota.',!!rows.length);
+  };
   sh.querySelector('#nimp').onclick=()=>{
     const place=sh.querySelector('#nw').value.trim(),d=today();let n=0;
     rows.filter(r=>r.on&&r.name.trim()).forEach(r=>{
@@ -742,7 +662,6 @@ function spark(v){
 /* ---------- menu, lista, finalizar ---------- */
 function sheetMenu(){
   const items=[['prods','Preços','Histórico de cada produto'],['resumo','Resumo do mês','Gastos por categoria'],['nfe','Nota fiscal','Ler QR Code e itens da nota'],['done','Compras concluídas','Listas já finalizadas'],['editl','Editar esta lista','Nome, data e orçamento'],['reset','Limpar e reiniciar','Apagar itens, preços ou tudo']];
-  if(window.CESTA_ALT)items.push(['cfg','Leitura por foto',PH?'Ativa neste aparelho':'Toque para ativar']);
   sheet('<h2>Menu</h2><div class="menu">'+items.map(x=>'<button class="mi" data-act="'+x[0]+'"><span>'+x[1]+'<small>'+x[2]+'</small></span>'+ICON.chev+'</button>').join('')+'</div>');
 }
 function sheetList(p,pid){
@@ -857,7 +776,6 @@ document.addEventListener('click',e=>{
     case 'prod':sheetProduct(t.dataset.k);break;
     case 'newprice':priceSheet({});break;
     case 'nfe':sheetNfe();break;
-    case 'cfg':sheetCfg();break;
     case 'reset':sheetReset();break;
   }
 });
@@ -883,13 +801,6 @@ document.addEventListener('input',e=>{
     st.ready=names.every(x=>st.loaded[x]);
     render();
   },err=>{toast('Sem conexão com os dados.');st.loaded[n]=true;st.confirmed[n]=true;st.ready=names.every(x=>st.loaded[x]);render()}));
-  try{
-    if(window.claude&&claude.use){
-      const s=await claude.use('sample');
-      if(s){const lim=await s.limits().catch(()=>null);if(lim&&lim.images)PH={fn:s,accept:(lim.images.mediaTypes||['image/*']).join(','),max:lim.images.maxCount||1}}
-    }
-  }catch(e){}
-  if(!PH&&window.CESTA_ALT){try{PH=await window.CESTA_ALT.provider()}catch(e){}}
 })();
 })();
 </script>
